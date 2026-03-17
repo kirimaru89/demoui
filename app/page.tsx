@@ -23,6 +23,7 @@ import {
   Route,
   Search,
   Settings2,
+  ShieldPlus,
   Copy,
   Truck,
   Trash2,
@@ -65,6 +66,16 @@ type BookingEquipmentRow = {
   description: string;
 };
 
+function createEmptyEquipmentRow(): BookingEquipmentRow {
+  return {
+    equipment: "",
+    quantity: "",
+    weight: "",
+    commodity: "",
+    description: ""
+  };
+}
+
 type SelectOption = {
   label: string;
   value: string;
@@ -95,6 +106,8 @@ const sidebarGroups: SidebarGroup[] = [
 
 const tabs = ["Nháp", "Đang chờ xác nhận", "Đã xác nhận"];
 const desktopTableColumns = "176px minmax(0, 1.45fr) minmax(180px, 1.05fr) 120px 180px 150px 120px 49px";
+const CREATE_BOOKING_CODE = "__create__";
+const createQuoteOptions = ["SQ-2026-0005", "SQ-2026-0012", "SQ-2026-0018", "SQ-2026-0024"];
 const bookingStatuses: BookingStatus[] = ["draft", "pending", "confirmed", "canceled"];
 const bookingStatusMeta: Record<
   BookingStatus,
@@ -117,6 +130,14 @@ const bookingStatusMeta: Record<
     className: "bg-[#F33233] text-white"
   }
 };
+const customsServicePackages = [
+  { id: "export-customs", name: "Khai báo hải quan xuất khẩu", price: "USD 80" },
+  { id: "import-customs", name: "Khai báo hải quan nhập khẩu", price: "USD 95" }
+] as const;
+const valueProtectPackages = [
+  { id: "standard-protect", name: "Gói tiêu chuẩn", description: "Bảo vệ cơ bản cho lô hàng thông thường", price: "0.3% giá trị hàng hóa" },
+  { id: "extended-protect", name: "Gói mở rộng", description: "Mở rộng phạm vi bảo vệ cho các rủi ro vận hành", price: "0.5% giá trị hàng hóa" }
+] as const;
 const destinationCountryCodes: Record<string, string> = {
   "Bangkok": "th",
   "Busan": "kr",
@@ -781,18 +802,25 @@ function BookingStatusTag({ status }: { status: BookingStatus }) {
   );
 }
 
-function BookingStatusProgress({ status }: { status: BookingStatus }) {
-  const steps: { value: BookingStatus; label: string }[] = [
+function BookingStatusProgress({
+  status,
+  includeCanceled = true
+}: {
+  status: BookingStatus;
+  includeCanceled?: boolean;
+}) {
+  const steps = [
     { value: "draft", label: "Nháp" },
     { value: "pending", label: "Chờ xác nhận" },
     { value: "confirmed", label: "Đã xác nhận" },
     { value: "canceled", label: "Đã hủy" }
-  ];
-  const activeIndex = steps.findIndex((step) => step.value === status);
+  ] as const satisfies { value: BookingStatus; label: string }[];
+  const visibleSteps = steps.filter((step) => includeCanceled || step.value !== "canceled");
+  const activeIndex = visibleSteps.findIndex((step) => step.value === status);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {steps.map((step, index) => {
+      {visibleSteps.map((step, index) => {
         const isActive = index === activeIndex;
         const isCompleted = activeIndex > index && status !== "canceled";
         const isCanceled = step.value === "canceled" && status === "canceled";
@@ -812,7 +840,9 @@ function BookingStatusProgress({ status }: { status: BookingStatus }) {
             >
               {step.label}
             </div>
-            {index < steps.length - 1 ? <ChevronRight className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} /> : null}
+            {index < visibleSteps.length - 1 ? (
+              <ChevronRight className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} />
+            ) : null}
           </div>
         );
       })}
@@ -1176,6 +1206,9 @@ export default function Page() {
   const statusFilterRef = useRef<HTMLDivElement | null>(null);
   const rowActionMenuRef = useRef<HTMLDivElement | null>(null);
   const detailsActionMenuRef = useRef<HTMLDivElement | null>(null);
+  const customerSearchRef = useRef<HTMLDivElement | null>(null);
+  const originPortSearchRef = useRef<HTMLDivElement | null>(null);
+  const destinationPortSearchRef = useRef<HTMLDivElement | null>(null);
   const [desktopRowsHeight, setDesktopRowsHeight] = useState<number | null>(null);
   const [desktopScrollbarWidth, setDesktopScrollbarWidth] = useState(0);
   const [showStickyDetailsStatus, setShowStickyDetailsStatus] = useState(false);
@@ -1189,10 +1222,30 @@ export default function Page() {
   const [isDetailsActionMenuOpen, setIsDetailsActionMenuOpen] = useState(false);
   const [selectedRowCodes, setSelectedRowCodes] = useState<string[]>([]);
   const [destinationOpenSignal, setDestinationOpenSignal] = useState(0);
+  const [openRoutePortMenu, setOpenRoutePortMenu] = useState<"origin" | "destination" | null>(null);
+  const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
+  const [recentCustomerSearches, setRecentCustomerSearches] = useState<string[]>([]);
+  const [recentOriginPortSearches, setRecentOriginPortSearches] = useState<string[]>([]);
+  const [recentDestinationPortSearches, setRecentDestinationPortSearches] = useState<string[]>([]);
   const allBookingRows = Object.values(rowsByTab).flat();
-  const selectedBookingRow = selectedBookingCode
-    ? allBookingRows.find((row) => row.code === selectedBookingCode) ?? null
-    : null;
+  const isCreatePage = selectedBookingCode === CREATE_BOOKING_CODE;
+  const createBookingRow: BookingRow = {
+    code: "BR-2026-9001",
+    customer: "Công ty TNHH Thương Mại Dịch Vụ Vận Tải Biển Đông",
+    route: {
+      from: "TP.HCM",
+      to: "Singapore"
+    },
+    cargoType: "Dry",
+    packaging: "Đóng pallet",
+    status: "draft",
+    createdAt: "17/03/2026"
+  };
+  const selectedBookingRow = isCreatePage
+    ? createBookingRow
+    : selectedBookingCode
+      ? allBookingRows.find((row) => row.code === selectedBookingCode) ?? null
+      : null;
   const activeRows = rowsByTab[activeTab] ?? draftRows;
   const customerScopedRows =
     advancedFilters.customers.length > 0
@@ -1286,11 +1339,43 @@ export default function Page() {
 
       return a.code.localeCompare(b.code, "vi");
     });
+  const customerSearchOptions = sortSelectOptions(
+    [...new Set(allBookingRows.map((row) => row.customer))].map((customer) => ({
+      label: customer,
+      value: customer
+    }))
+  );
+  const customerContactDirectory = Object.fromEntries(
+    customerSearchOptions.map((option, index) => {
+      const names = ["Trần Minh Tuấn", "Nguyễn Hoàng Anh", "Lê Thanh Phương", "Phạm Thu Hà", "Đỗ Quang Vinh"];
+      const base = option.value
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9]+/g, ".")
+        .replace(/^\.+|\.+$/g, "")
+        .toLowerCase();
+      return [
+        option.value,
+        {
+          contactName: names[index % names.length],
+          email: `${base.slice(0, 24) || "customer"}@pi-logistics.vn`,
+          phone: `+84 28 3825 ${String(6700 + index).padStart(4, "0")}`
+        }
+      ];
+    })
+  ) as Record<string, { contactName: string; email: string; phone: string }>;
+  const portSearchOptions = Object.entries(portFilterLabels).map(([code, label]) => ({
+    code,
+    label,
+    searchText: `${code} ${label}`.toLowerCase()
+  }));
 
   useEffect(() => {
     const syncBookingFromUrl = () => {
       const nextParams = new URLSearchParams(window.location.search);
-      setSelectedBookingCode(nextParams.get("booking"));
+      setSelectedBookingCode(
+        nextParams.get("view") === "create" ? CREATE_BOOKING_CODE : nextParams.get("booking")
+      );
     };
 
     syncBookingFromUrl();
@@ -1373,21 +1458,100 @@ export default function Page() {
   }, [isDetailsActionMenuOpen]);
 
   useEffect(() => {
+    if (!openRoutePortMenu) {
+      return;
+    }
+
+    const activeRef =
+      openRoutePortMenu === "origin" ? originPortSearchRef.current : destinationPortSearchRef.current;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!activeRef?.contains(event.target as Node)) {
+        setOpenRoutePortMenu(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [openRoutePortMenu]);
+
+  useEffect(() => {
+    if (!isCustomerSearchOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!customerSearchRef.current?.contains(event.target as Node)) {
+        setIsCustomerSearchOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [isCustomerSearchOpen]);
+
+  useEffect(() => {
     const visibleCodeSet = new Set(visibleRows.map((row) => row.code));
     setSelectedRowCodes((current) => current.filter((code) => visibleCodeSet.has(code)));
   }, [visibleRows]);
 
+  useEffect(() => {
+    setRecentCustomerSearches(customerSearchOptions.slice(0, 5).map((option) => option.value));
+  }, [customerSearchOptions]);
+
+  useEffect(() => {
+    setRecentOriginPortSearches(portSearchOptions.slice(0, 5).map((option) => option.label));
+    setRecentDestinationPortSearches(portSearchOptions.slice(0, 5).map((option) => option.label));
+  }, [portSearchOptions]);
+
   const openBookingDetails = (code: string) => {
     const nextParams = new URLSearchParams(window.location.search);
+    nextParams.delete("view");
     nextParams.set("booking", code);
     const nextUrl = `${window.location.pathname}?${nextParams.toString()}`;
     window.history.pushState({}, "", nextUrl);
     setSelectedBookingCode(code);
   };
 
+  const openCreateRequest = () => {
+    const nextParams = new URLSearchParams(window.location.search);
+    nextParams.delete("booking");
+    nextParams.set("view", "create");
+    const nextUrl = `${window.location.pathname}?${nextParams.toString()}`;
+    window.history.pushState({}, "", nextUrl);
+    setSelectedBookingCode(CREATE_BOOKING_CODE);
+  };
+
+  const selectCreateCustomer = (customer: string) => {
+    const contact = customerContactDirectory[customer];
+    setGeneralInfoForm((current) => ({
+      ...current,
+      customer,
+      contactName: contact?.contactName ?? current.contactName,
+      email: contact?.email ?? current.email,
+      phone: contact?.phone ?? current.phone
+    }));
+    setRecentCustomerSearches((current) => [customer, ...current.filter((item) => item !== customer)].slice(0, 5));
+    setIsCustomerSearchOpen(false);
+  };
+
+  const selectRoutePort = (field: "origin" | "destination", label: string) => {
+    setRouteScheduleForm((current) => ({
+      ...current,
+      [field === "origin" ? "originPort" : "destinationPort"]: label
+    }));
+    if (field === "origin") {
+      setRecentOriginPortSearches((current) => [label, ...current.filter((item) => item !== label)].slice(0, 5));
+    } else {
+      setRecentDestinationPortSearches((current) => [label, ...current.filter((item) => item !== label)].slice(0, 5));
+    }
+    setOpenRoutePortMenu(null);
+  };
+
   const showBookingList = () => {
     const nextParams = new URLSearchParams(window.location.search);
     nextParams.delete("booking");
+    nextParams.delete("view");
     const queryString = nextParams.toString();
     const nextUrl = queryString ? `${window.location.pathname}?${queryString}` : window.location.pathname;
     window.history.pushState({}, "", nextUrl);
@@ -1454,19 +1618,60 @@ export default function Page() {
   ][selectedBookingNumber % 5];
   const [selectedVesselName, selectedVoyage = ""] = selectedVessel.split(" / ");
   const defaultLocationOption = selectedLocationType === "Door" ? "Door" : "Ramp (CY)";
+  const scheduleOriginLabel = selectedBookingRow ? formatPortFilterLabel(selectedBookingRow.route.from) : "";
+  const scheduleDestinationLabel = selectedBookingRow ? formatPortFilterLabel(selectedBookingRow.route.to) : "";
   const [routeScheduleForm, setRouteScheduleForm] = useState({
+    originPort: isCreatePage ? "" : scheduleOriginLabel,
     originLocationType: defaultLocationOption,
+    destinationPort: isCreatePage ? "" : scheduleDestinationLabel,
     destinationLocationType: defaultLocationOption,
-    vesselName: selectedVesselName,
-    voyage: selectedVoyage,
+    vesselName: isCreatePage ? "" : selectedVesselName,
+    voyage: isCreatePage ? "" : selectedVoyage,
     etd: "2026-03-15",
     eta: "2026-03-22"
   });
+  const normalizedOriginPortQuery = routeScheduleForm.originPort.trim().toLowerCase();
+  const normalizedDestinationPortQuery = routeScheduleForm.destinationPort.trim().toLowerCase();
+  const recentOriginPortOptions = recentOriginPortSearches
+    .map((label) => portSearchOptions.find((option) => option.label === label))
+    .filter((option): option is (typeof portSearchOptions)[number] => Boolean(option));
+  const recentDestinationPortOptions = recentDestinationPortSearches
+    .map((label) => portSearchOptions.find((option) => option.label === label))
+    .filter((option): option is (typeof portSearchOptions)[number] => Boolean(option));
+  const originPortDropdownOptions =
+    normalizedOriginPortQuery.length >= 3
+      ? portSearchOptions.filter((option) => option.searchText.includes(normalizedOriginPortQuery))
+      : recentOriginPortOptions;
+  const destinationPortDropdownOptions =
+    normalizedDestinationPortQuery.length >= 3
+      ? portSearchOptions.filter((option) => option.searchText.includes(normalizedDestinationPortQuery))
+      : recentDestinationPortOptions;
   const [carrierInteractionForm, setCarrierInteractionForm] = useState({
     carrier: selectedCarrier,
     carrierBookingNo: "",
     bookingConfirmationFileName: ""
   });
+  const [generalInfoForm, setGeneralInfoForm] = useState({
+    customer: "",
+    linkedQuote: "",
+    estimatedRate: "",
+    contactName: "",
+    email: "",
+    phone: ""
+  });
+  const [valueAddedServicesForm, setValueAddedServicesForm] = useState({
+    inlandTransport: false,
+    customsServices: [] as string[],
+    valueProtect: [] as string[]
+  });
+  const normalizedCustomerQuery = generalInfoForm.customer.trim().toLowerCase();
+  const recentCustomerOptions = recentCustomerSearches
+    .map((value) => customerSearchOptions.find((option) => option.value === value))
+    .filter((option): option is SelectOption => Boolean(option));
+  const customerDropdownOptions =
+    normalizedCustomerQuery.length >= 3
+      ? customerSearchOptions.filter((option) => option.label.toLowerCase().includes(normalizedCustomerQuery))
+      : recentCustomerOptions;
   const [internalNotes, setInternalNotes] = useState("");
   const selectedBookingDetailsEquipment: BookingEquipmentRow[] =
     selectedBookingRow?.cargoType === "Reefer"
@@ -1512,7 +1717,9 @@ export default function Page() {
               description: "Electronics"
             }
           ];
-  const [equipmentRows, setEquipmentRows] = useState<BookingEquipmentRow[]>(selectedBookingDetailsEquipment);
+  const [equipmentRows, setEquipmentRows] = useState<BookingEquipmentRow[]>(
+    isCreatePage ? [createEmptyEquipmentRow()] : selectedBookingDetailsEquipment
+  );
   const priceBreakdownRows = [
     {
       group: "Ocean Freight",
@@ -1599,14 +1806,16 @@ export default function Page() {
 
   useEffect(() => {
     setRouteScheduleForm({
+      originPort: isCreatePage ? "" : scheduleOriginLabel,
       originLocationType: defaultLocationOption,
+      destinationPort: isCreatePage ? "" : scheduleDestinationLabel,
       destinationLocationType: defaultLocationOption,
-      vesselName: selectedVesselName,
-      voyage: selectedVoyage,
+      vesselName: isCreatePage ? "" : selectedVesselName,
+      voyage: isCreatePage ? "" : selectedVoyage,
       etd: "2026-03-15",
       eta: "2026-03-22"
     });
-  }, [defaultLocationOption, selectedVesselName, selectedVoyage, selectedBookingCode]);
+  }, [defaultLocationOption, isCreatePage, scheduleDestinationLabel, scheduleOriginLabel, selectedVesselName, selectedVoyage, selectedBookingCode]);
 
   useEffect(() => {
     setCarrierInteractionForm({
@@ -1617,12 +1826,31 @@ export default function Page() {
   }, [selectedCarrier, selectedBookingCode]);
 
   useEffect(() => {
+    setGeneralInfoForm({
+      customer: "",
+      linkedQuote: "",
+      estimatedRate: "",
+      contactName: "",
+      email: "",
+      phone: ""
+    });
+  }, [selectedBookingCode]);
+
+  useEffect(() => {
     setInternalNotes("");
   }, [selectedBookingCode]);
 
   useEffect(() => {
-    setEquipmentRows(selectedBookingDetailsEquipment);
+    setValueAddedServicesForm({
+      inlandTransport: false,
+      customsServices: [],
+      valueProtect: []
+    });
   }, [selectedBookingCode]);
+
+  useEffect(() => {
+    setEquipmentRows(isCreatePage ? [createEmptyEquipmentRow()] : selectedBookingDetailsEquipment);
+  }, [isCreatePage, selectedBookingCode]);
 
   useEffect(() => {
     const shell = desktopTableShellRef.current;
@@ -1785,20 +2013,22 @@ export default function Page() {
                   <span>Xuất khẩu</span>
                   <ChevronRight className="h-5 w-5" strokeWidth={1.8} />
                   {selectedBookingCode ? (
-                    <button
-                      className="text-left text-foreground transition-colors hover:text-muted-foreground"
-                      onClick={showBookingList}
-                    >
-                      Danh sách yêu cầu Booking
-                    </button>
+                    isCreatePage ? null : (
+                      <button
+                        className="text-left text-foreground transition-colors hover:text-muted-foreground"
+                        onClick={showBookingList}
+                      >
+                        Danh sách yêu cầu Booking
+                      </button>
+                    )
                   ) : (
                     <span>Danh sách yêu cầu Booking</span>
                   )}
                   {selectedBookingCode ? (
                     <>
-                      <ChevronRight className="h-5 w-5" strokeWidth={1.8} />
-                      <span>{selectedBookingCode}</span>
-                      {selectedBookingRow ? (
+                      {isCreatePage ? null : <ChevronRight className="h-5 w-5" strokeWidth={1.8} />}
+                      <span>{isCreatePage ? "Tạo yêu cầu mới" : selectedBookingCode}</span>
+                      {selectedBookingRow && !isCreatePage ? (
                         <div ref={detailsActionMenuRef} className="relative flex items-center self-center">
                           <button
                             type="button"
@@ -1872,6 +2102,7 @@ export default function Page() {
                   <div className="flex flex-wrap items-center justify-end gap-3">
                     <button
                       type="button"
+                      onClick={openCreateRequest}
                       className="ui-hover-card inline-flex h-10 items-center gap-2 rounded-full border border-border bg-white px-4 text-sm font-medium text-foreground shadow-[0_1px_1.75px_rgba(0,0,0,0.05)] transition hover:border-foreground/20 hover:bg-[#fcfcfc]"
                     >
                       <Plus className="h-5 w-5" strokeWidth={1.8} />
@@ -1893,7 +2124,9 @@ export default function Page() {
                           {!showStickyDetailsStatus ? <BookingStatusTag status={selectedBookingRow.status} /> : null}
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          {`Yêu cầu Booking từ khách hàng — Ngày tạo: ${selectedBookingRow.createdAt}`}
+                          {isCreatePage
+                            ? `Yêu cầu Booking bởi PI's Operator - Admin PI Logistics — Ngày tạo: ${selectedBookingRow.createdAt}`
+                            : `Yêu cầu Booking từ khách hàng — Ngày tạo: ${selectedBookingRow.createdAt}`}
                         </div>
                         <div className="flex flex-wrap items-center gap-3 pt-1">
                           {isCanceledBooking ? (
@@ -1909,10 +2142,13 @@ export default function Page() {
                           ) : selectedBookingRow.status === "draft" ? (
                             <>
                               <button className="inline-flex h-11 items-center rounded-full bg-[#22579B] px-5 text-sm font-medium text-white">
-                                  <span>Gửi booking</span>
+                                <span>Lưu nháp</span>
+                              </button>
+                              <button className="inline-flex h-11 items-center rounded-full bg-[#22579B] px-5 text-sm font-medium text-white">
+                                <span>Gửi yêu cầu Booking</span>
                               </button>
                               <button className="ui-hover-card inline-flex h-10 items-center rounded-full border border-border bg-white px-4 text-sm font-medium text-foreground shadow-[0_1px_1.75px_rgba(0,0,0,0.05)] transition hover:border-foreground/20 hover:bg-[#fcfcfc]">
-                                Hủy booking
+                                Đính kèm tài liệu
                               </button>
                             </>
                           ) : (
@@ -1933,7 +2169,10 @@ export default function Page() {
                         </div>
                       </div>
                       <div className="xl:flex xl:justify-end">
-                        <BookingStatusProgress status={selectedBookingRow.status} />
+                        <BookingStatusProgress
+                          status={selectedBookingRow.status}
+                          includeCanceled={!isCreatePage}
+                        />
                       </div>
                     </div>
                   </div>
@@ -1949,43 +2188,177 @@ export default function Page() {
                           </DetailHeadingIcon>
                         }
                       >
-                        <div className="grid gap-x-8 gap-y-6 md:grid-cols-2 xl:grid-cols-3">
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Khách hàng (Customer)</div>
-                            <div className="text-base text-foreground">{selectedBookingRow.customer}</div>
+                        {isCreatePage ? (
+                          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Khách hàng (Customer)</div>
+                              <div ref={customerSearchRef} className="relative">
+                                <input
+                                  value={generalInfoForm.customer}
+                                  placeholder="Nhập tên khách hàng"
+                                  onFocus={() => setIsCustomerSearchOpen(true)}
+                                  onChange={(event) => {
+                                    const nextCustomer = event.target.value;
+                                    setGeneralInfoForm((current) => ({
+                                      ...current,
+                                      customer: nextCustomer
+                                    }));
+                                    setIsCustomerSearchOpen(true);
+                                  }}
+                                  className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                />
+                                {isCustomerSearchOpen ? (
+                                  <div className="absolute left-0 right-0 top-full z-30 overflow-hidden rounded-[16px] border border-[#E7E6E9] bg-white shadow-[0_18px_48px_rgba(17,17,17,0.12)]">
+                                    <div className="max-h-72 overflow-y-auto">
+                                      {customerDropdownOptions.length > 0 ? (
+                                        customerDropdownOptions.map((option, optionIndex) => (
+                                          <button
+                                            key={option.value}
+                                            type="button"
+                                            onClick={() => selectCreateCustomer(option.value)}
+                                            className={`flex w-full items-start px-4 py-2.5 text-left text-base text-foreground transition hover:bg-[#F7F7F5] ${
+                                              optionIndex === 0 ? "" : "border-t border-[#E7E6E9]"
+                                            }`}
+                                            style={optionIndex === 0 ? undefined : { borderTopWidth: "0.5px" }}
+                                          >
+                                            <span className="line-clamp-2">{option.label}</span>
+                                          </button>
+                                        ))
+                                      ) : (
+                                        <div className="px-4 py-3 text-sm text-muted-foreground">
+                                          Không tìm thấy khách hàng phù hợp
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Liên kết báo giá (Linked Quote)</div>
+                              <div className="relative">
+                                <select
+                                  value={generalInfoForm.linkedQuote}
+                                  onChange={(event) =>
+                                    setGeneralInfoForm((current) => ({
+                                      ...current,
+                                      linkedQuote: event.target.value
+                                    }))
+                                  }
+                                  className="min-h-[46px] w-full appearance-none rounded-2xl border border-input bg-card px-4 pr-10 text-base text-foreground outline-none transition focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                >
+                                  <option value="">Chọn mã Liên kết báo giá</option>
+                                  {createQuoteOptions.map((option) => (
+                                    <option key={option} value={option}>
+                                      {option}
+                                    </option>
+                                  ))}
+                                </select>
+                                <ChevronDown
+                                  className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                                  strokeWidth={1.8}
+                                />
+                              </div>
+                              {generalInfoForm.linkedQuote ? (
+                                <button
+                                  type="button"
+                                  className="text-sm font-medium text-[#2054A3] transition hover:underline"
+                                >
+                                  Xem liên kết báo giá
+                                </button>
+                              ) : null}
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">All-in Rate ước tính</div>
+                              <input
+                                value={generalInfoForm.estimatedRate}
+                                placeholder="USD x"
+                                disabled
+                                className="min-h-[46px] w-full rounded-2xl border border-input bg-background px-4 text-base text-foreground/80 outline-none disabled:cursor-not-allowed"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Người liên hệ</div>
+                              <input
+                                value={generalInfoForm.contactName}
+                                placeholder="Nhập họ tên người liên hệ"
+                                onChange={(event) =>
+                                  setGeneralInfoForm((current) => ({
+                                    ...current,
+                                    contactName: event.target.value
+                                  }))
+                                }
+                                className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Email</div>
+                              <input
+                                value={generalInfoForm.email}
+                                placeholder="Nhập email người liên hệ"
+                                onChange={(event) =>
+                                  setGeneralInfoForm((current) => ({
+                                    ...current,
+                                    email: event.target.value
+                                  }))
+                                }
+                                className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Số điện thoại</div>
+                              <input
+                                value={generalInfoForm.phone}
+                                placeholder="Nhập số điện thoại"
+                                onChange={(event) =>
+                                  setGeneralInfoForm((current) => ({
+                                    ...current,
+                                    phone: event.target.value
+                                  }))
+                                }
+                                className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                              />
+                            </div>
                           </div>
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Liên kết báo giá (Linked Quote)</div>
-                            <a
-                              href="#"
-                              className="inline-flex items-center gap-1 text-base text-[#245698] underline-offset-2 hover:underline"
-                            >
-                              <span>{selectedBookingQuoteCode}</span>
-                              <span aria-hidden="true">↗</span>
-                            </a>
+                        ) : (
+                          <div className="grid gap-x-8 gap-y-6 md:grid-cols-2 xl:grid-cols-3">
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Khách hàng (Customer)</div>
+                              <div className="text-base text-foreground">{selectedBookingRow.customer}</div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Liên kết báo giá (Linked Quote)</div>
+                              <a
+                                href="#"
+                                className="inline-flex items-center gap-1 text-base text-[#245698] underline-offset-2 hover:underline"
+                              >
+                                <span>{selectedBookingQuoteCode}</span>
+                                <span aria-hidden="true">↗</span>
+                              </a>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">All-in Rate ước tính</div>
+                              <div className="text-base text-foreground">USD 3,217.00</div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Người liên hệ</div>
+                              <div className="text-base text-foreground">{selectedBookingContactName}</div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Email</div>
+                              <a
+                                href={`mailto:${selectedBookingContactEmail}`}
+                                className="inline-flex text-base text-[#245698] underline-offset-2 hover:underline"
+                              >
+                                {selectedBookingContactEmail}
+                              </a>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-base font-medium text-muted-foreground">Số điện thoại</div>
+                              <div className="text-base text-foreground">{selectedBookingContactPhone}</div>
+                            </div>
                           </div>
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">All-in Rate ước tính</div>
-                            <div className="text-base text-foreground">USD 3,217.00</div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Người liên hệ</div>
-                            <div className="text-base text-foreground">{selectedBookingContactName}</div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Email</div>
-                            <a
-                              href={`mailto:${selectedBookingContactEmail}`}
-                              className="inline-flex text-base text-[#245698] underline-offset-2 hover:underline"
-                            >
-                              {selectedBookingContactEmail}
-                            </a>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Số điện thoại</div>
-                            <div className="text-base text-foreground">{selectedBookingContactPhone}</div>
-                          </div>
-                        </div>
+                        )}
                       </SectionCard>
 
                       <SectionCard
@@ -2002,11 +2375,52 @@ export default function Page() {
                           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                             <div className="space-y-2">
                               <div className="text-base font-medium text-muted-foreground">POL (Cảng đi)</div>
-                              <input
-                                value={formatPortScheduleValue(selectedBookingRow.route.from)}
-                                disabled
-                                className="min-h-[46px] w-full rounded-2xl border border-input bg-background px-4 text-base text-foreground/80 outline-none disabled:cursor-not-allowed"
-                              />
+                              {isCreatePage ? (
+                                <div ref={originPortSearchRef} className="relative">
+                                  <input
+                                    value={routeScheduleForm.originPort}
+                                    placeholder="Tìm theo tên cảng hoặc mã cảng"
+                                    disabled={isDetailsReadOnly}
+                                    onFocus={() => setOpenRoutePortMenu("origin")}
+                                    onChange={(event) =>
+                                      setRouteScheduleForm((current) => ({
+                                        ...current,
+                                        originPort: event.target.value
+                                      }))
+                                    }
+                                    className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                  />
+                                  {openRoutePortMenu === "origin" ? (
+                                    <div className="absolute left-0 right-0 top-full z-20 max-h-56 overflow-y-auto rounded-[12px] border border-[#E7E6E9] bg-card shadow-[0_18px_40px_rgba(17,17,17,0.16)]">
+                                      {originPortDropdownOptions.slice(0, 8).length > 0 ? (
+                                        originPortDropdownOptions.slice(0, 8).map((option, optionIndex) => (
+                                          <button
+                                            key={`origin-${option.code}`}
+                                            type="button"
+                                            className={`flex w-full items-center px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-[#F7F7F5] ${
+                                              optionIndex === 0 ? "" : "border-t border-[#E7E6E9]"
+                                            }`}
+                                            style={optionIndex === 0 ? undefined : { borderTopWidth: "0.5px" }}
+                                            onClick={() => selectRoutePort("origin", option.label)}
+                                          >
+                                            {option.label}
+                                          </button>
+                                        ))
+                                      ) : (
+                                        <div className="px-4 py-3 text-sm text-muted-foreground">
+                                          Không tìm thấy cảng phù hợp
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <input
+                                  value={formatPortScheduleValue(selectedBookingRow.route.from)}
+                                  disabled
+                                  className="min-h-[46px] w-full rounded-2xl border border-input bg-background px-4 text-base text-foreground/80 outline-none disabled:cursor-not-allowed"
+                                />
+                              )}
                             </div>
                             <div className="space-y-2">
                               <div className="text-base font-medium text-muted-foreground">Loại địa điểm (Origin)</div>
@@ -2033,11 +2447,52 @@ export default function Page() {
                             </div>
                             <div className="space-y-2">
                               <div className="text-base font-medium text-muted-foreground">POD (Cảng đến)</div>
-                              <input
-                                value={formatPortScheduleValue(selectedBookingRow.route.to)}
-                                disabled
-                                className="min-h-[46px] w-full rounded-2xl border border-input bg-background px-4 text-base text-foreground/80 outline-none disabled:cursor-not-allowed"
-                              />
+                              {isCreatePage ? (
+                                <div ref={destinationPortSearchRef} className="relative">
+                                  <input
+                                    value={routeScheduleForm.destinationPort}
+                                    placeholder="Tìm theo tên cảng hoặc mã cảng"
+                                    disabled={isDetailsReadOnly}
+                                    onFocus={() => setOpenRoutePortMenu("destination")}
+                                    onChange={(event) =>
+                                      setRouteScheduleForm((current) => ({
+                                        ...current,
+                                        destinationPort: event.target.value
+                                      }))
+                                    }
+                                    className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                  />
+                                  {openRoutePortMenu === "destination" ? (
+                                    <div className="absolute left-0 right-0 top-full z-20 max-h-56 overflow-y-auto rounded-[12px] border border-[#E7E6E9] bg-card shadow-[0_18px_40px_rgba(17,17,17,0.16)]">
+                                      {destinationPortDropdownOptions.slice(0, 8).length > 0 ? (
+                                        destinationPortDropdownOptions.slice(0, 8).map((option, optionIndex) => (
+                                          <button
+                                            key={`destination-${option.code}`}
+                                            type="button"
+                                            className={`flex w-full items-center px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-[#F7F7F5] ${
+                                              optionIndex === 0 ? "" : "border-t border-[#E7E6E9]"
+                                            }`}
+                                            style={optionIndex === 0 ? undefined : { borderTopWidth: "0.5px" }}
+                                            onClick={() => selectRoutePort("destination", option.label)}
+                                          >
+                                            {option.label}
+                                          </button>
+                                        ))
+                                      ) : (
+                                        <div className="px-4 py-3 text-sm text-muted-foreground">
+                                          Không tìm thấy cảng phù hợp
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <input
+                                  value={formatPortScheduleValue(selectedBookingRow.route.to)}
+                                  disabled
+                                  className="min-h-[46px] w-full rounded-2xl border border-input bg-background px-4 text-base text-foreground/80 outline-none disabled:cursor-not-allowed"
+                                />
+                              )}
                             </div>
                             <div className="space-y-2">
                               <div className="text-base font-medium text-muted-foreground">Loại địa điểm (Dest)</div>
@@ -2137,6 +2592,7 @@ export default function Page() {
 
                       <SectionCard
                         title="Chi tiết Hàng hóa & Thiết bị"
+                        description="Khai báo container, số lượng, trọng lượng và mô tả hàng hóa theo từng dòng thiết bị."
                         className="rounded-[16px] border-0"
                         headingIcon={
                           <DetailHeadingIcon>
@@ -2175,6 +2631,7 @@ export default function Page() {
                                   }
                                   className="min-h-[40px] w-full appearance-none rounded-xl border border-input bg-white px-4 pr-10 text-base text-foreground outline-none transition disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
                                 >
+                                  <option value="">Chọn loại & kích thước</option>
                                   {["20' Dry", "40' HC", "40' Reefer", "45' HC"].map((option) => (
                                     <option key={option} value={option}>
                                       {option}
@@ -2222,6 +2679,7 @@ export default function Page() {
                                   }
                                   className="min-h-[40px] w-full appearance-none rounded-xl border border-input bg-white px-4 pr-10 text-base text-foreground outline-none transition disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
                                 >
+                                  <option value="">Chọn phân loại hàng</option>
                                   {["Dry", "Reefer", "Dangerous", "Oversized"].map((option) => (
                                     <option key={option} value={option}>
                                       {option}
@@ -2264,13 +2722,7 @@ export default function Page() {
                             onClick={() =>
                               setEquipmentRows((current) => [
                                 ...current,
-                                {
-                                  equipment: "20' Dry",
-                                  quantity: "",
-                                  weight: "",
-                                  commodity: "Dry",
-                                  description: ""
-                                }
+                                createEmptyEquipmentRow()
                               ])
                             }
                             className="flex items-center gap-2 px-4 pb-4 pt-2 text-base font-semibold text-[#245698] transition disabled:cursor-not-allowed disabled:opacity-40 hover:opacity-80"
@@ -2281,8 +2733,153 @@ export default function Page() {
                         </div>
                       </SectionCard>
 
+                      {isCreatePage ? (
+                        <SectionCard
+                          title="Dịch vụ bổ sung (Value-Added Services)"
+                          description="Tích hợp các giải pháp logistics trọn gói theo mô hình của Maersk."
+                          className="rounded-[16px] border-0"
+                          headingIcon={
+                            <DetailHeadingIcon>
+                              <ShieldPlus className="h-4 w-4" strokeWidth={2.2} />
+                            </DetailHeadingIcon>
+                          }
+                        >
+                          <div className="overflow-hidden rounded-[16px] bg-card">
+                            <div className="grid gap-6 px-5 py-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.45fr)]">
+                              <div>
+                                <div className="text-base font-semibold text-foreground">
+                                  Vận chuyển nội địa (Inland Transport)
+                                </div>
+                                <div className="mt-2 text-sm leading-6 text-muted-foreground">
+                                  Tùy chọn kéo container từ kho đến cảng hoặc ngược lại.
+                                </div>
+                              </div>
+                              <label
+                                className={`flex cursor-pointer items-start gap-3 rounded-[12px] border border-[#E7E6E9] px-4 py-4 transition-colors hover:bg-[#B6E1FF] ${
+                                  valueAddedServicesForm.inlandTransport ? "bg-[#B6E1FF]" : ""
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={valueAddedServicesForm.inlandTransport}
+                                  onChange={(event) =>
+                                    setValueAddedServicesForm((current) => ({
+                                      ...current,
+                                      inlandTransport: event.target.checked
+                                    }))
+                                  }
+                                  className="mt-1 h-4 w-4 rounded border-input text-[#22579B] focus:ring-[#22579B]"
+                                />
+                                <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
+                                  <div className="text-base text-foreground">Bình Dương → Cát Lái</div>
+                                  <div className="shrink-0 text-base font-medium text-foreground">Chi phí: USD 120 / container</div>
+                                </div>
+                              </label>
+                            </div>
+
+                            <div className="border-t border-[#E7E6E9]" style={{ borderTopWidth: "0.5px" }}>
+                              <div className="grid gap-6 px-5 py-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.45fr)]">
+                                <div>
+                                  <div className="text-base font-semibold text-foreground">
+                                    Dịch vụ hải quan (Customs Services)
+                                  </div>
+                                  <div className="mt-2 text-sm leading-6 text-muted-foreground">
+                                    Tùy chọn hỗ trợ khai báo hải quan tại POL/POD.
+                                  </div>
+                                </div>
+                                <div className="space-y-3">
+                                  {customsServicePackages.map((service) => {
+                                    const isChecked = valueAddedServicesForm.customsServices.includes(service.id);
+                                    return (
+                                      <label
+                                        key={service.id}
+                                        className={`flex cursor-pointer items-center justify-between gap-4 rounded-[12px] border border-[#E7E6E9] px-4 py-3 transition-colors hover:bg-[#B6E1FF] ${
+                                          isChecked ? "bg-[#B6E1FF]" : ""
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-3">
+                                          <input
+                                            type="checkbox"
+                                            checked={isChecked}
+                                            onChange={() =>
+                                              setValueAddedServicesForm((current) => ({
+                                                ...current,
+                                                customsServices: isChecked
+                                                  ? current.customsServices.filter((item) => item !== service.id)
+                                                  : [...current.customsServices, service.id]
+                                              }))
+                                            }
+                                            className="h-4 w-4 rounded border-input text-[#22579B] focus:ring-[#22579B]"
+                                          />
+                                          <span className="text-base text-foreground">{service.name}</span>
+                                        </div>
+                                        <span className="shrink-0 text-base font-medium text-foreground">
+                                          {`Chi phí: ${service.price}`}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="border-t border-[#E7E6E9]" style={{ borderTopWidth: "0.5px" }}>
+                              <div className="grid gap-6 px-5 py-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.45fr)]">
+                                <div>
+                                  <div className="text-base font-semibold text-foreground">
+                                    Bảo hiểm / Bảo vệ hàng hóa (Value Protect)
+                                  </div>
+                                  <div className="mt-2 text-sm leading-6 text-muted-foreground">
+                                    Lựa chọn các gói bảo vệ hàng hóa khỏi rủi ro.
+                                  </div>
+                                </div>
+                                <div className="space-y-3">
+                                  {valueProtectPackages.map((service) => {
+                                    const isChecked = valueAddedServicesForm.valueProtect.includes(service.id);
+                                    return (
+                                      <label
+                                        key={service.id}
+                                        className={`flex cursor-pointer items-start justify-between gap-4 rounded-[12px] border border-[#E7E6E9] px-4 py-3 transition-colors hover:bg-[#B6E1FF] ${
+                                          isChecked ? "bg-[#B6E1FF]" : ""
+                                        }`}
+                                      >
+                                        <div className="flex items-start gap-3">
+                                          <input
+                                            type="checkbox"
+                                            checked={isChecked}
+                                            onChange={() =>
+                                              setValueAddedServicesForm((current) => ({
+                                                ...current,
+                                                valueProtect: isChecked
+                                                  ? current.valueProtect.filter((item) => item !== service.id)
+                                                  : [...current.valueProtect, service.id]
+                                              }))
+                                            }
+                                            className="mt-1 h-4 w-4 rounded border-input text-[#22579B] focus:ring-[#22579B]"
+                                          />
+                                          <div>
+                                            <div className="text-base text-foreground">{service.name}</div>
+                                            <div className="mt-1 text-sm leading-6 text-muted-foreground">
+                                              {service.description}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <span className="shrink-0 text-base font-medium text-foreground">
+                                          {`Chi phí: ${service.price}`}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </SectionCard>
+                      ) : null}
+
                       <SectionCard
                         title="Bảng kê chi tiết chi phí"
+                        description="Hiển thị các cấu phần giá để đối chiếu ocean freight, phụ phí và chi phí local theo booking."
                         className="rounded-[16px] border-0"
                         headingIcon={
                           <DetailHeadingIcon>
@@ -2325,160 +2922,166 @@ export default function Page() {
                         </div>
                       </SectionCard>
 
-                      <SectionCard
-                        title="Tương tác Hãng tàu"
-                        className="rounded-[16px] border-0"
-                        headingIcon={
-                          <DetailHeadingIcon>
-                            <MessagesSquare className="h-4 w-4" strokeWidth={2.2} />
-                          </DetailHeadingIcon>
-                        }
-                      >
-                        <div className="grid gap-6 xl:grid-cols-[1fr_1fr_1fr]">
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Hãng tàu (Carrier)</div>
-                            <div className="relative">
-                              <select
-                                value={carrierInteractionForm.carrier}
-                                disabled={isDetailsReadOnly}
-                                onChange={(event) =>
-                                  setCarrierInteractionForm((current) => ({
-                                    ...current,
-                                    carrier: event.target.value
-                                  }))
-                                }
-                                className="min-h-[46px] w-full appearance-none rounded-2xl border border-input bg-card px-4 pr-10 text-base text-foreground outline-none transition disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
-                              >
-                                {[
-                                  "Maersk (Maersk Line)",
-                                  "MSC (Mediterranean Shipping Company)",
-                                  "CNC (Cheng Lie Navigation)",
-                                  "ONE (Ocean Network Express)",
-                                  "Evergreen (Evergreen Line)"
-                                ].map((option) => (
-                                  <option key={option} value={option}>
-                                    {option}
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown
-                                className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                                strokeWidth={1.8}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Mã Booking hãng tàu (Carrier Booking No)</div>
-                            <input
-                              value={carrierInteractionForm.carrierBookingNo}
-                              placeholder="Nhập mã booking từ hãng tàu..."
-                              disabled={isDetailsReadOnly}
-                              onChange={(event) =>
-                                setCarrierInteractionForm((current) => ({
-                                  ...current,
-                                  carrierBookingNo: event.target.value
-                                }))
-                              }
-                              className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
-                            />
-                          </div>
-
-                          <div className="space-y-2">
-                            <div className="text-base font-medium text-muted-foreground">Tệp đính kèm (Booking Confirmation)</div>
-                            <input
-                              ref={bookingConfirmationInputRef}
-                              type="file"
-                              accept="application/pdf,.pdf"
-                              className="hidden"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (!file) {
-                                  return;
-                                }
-                                setCarrierInteractionForm((current) => ({
-                                  ...current,
-                                  bookingConfirmationFileName: file.name
-                                }));
-                              }}
-                            />
-                            <button
-                              type="button"
-                              disabled={isDetailsReadOnly}
-                              onClick={() => bookingConfirmationInputRef.current?.click()}
-                              onDragOver={(event) => event.preventDefault()}
-                              onDrop={(event) => {
-                                event.preventDefault();
-                                const file = event.dataTransfer.files?.[0];
-                                if (!file) {
-                                  return;
-                                }
-                                setCarrierInteractionForm((current) => ({
-                                  ...current,
-                                  bookingConfirmationFileName: file.name
-                                }));
-                              }}
-                              className="flex min-h-[104px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-[#D9D9E1] bg-card px-6 text-center text-base text-muted-foreground transition disabled:cursor-not-allowed disabled:bg-background disabled:opacity-70 hover:border-border hover:bg-[#FCFCFC]"
-                            >
-                              <Upload className="h-6 w-6 text-muted-foreground" strokeWidth={1.8} />
-                              <div className="mt-3">
-                                {carrierInteractionForm.bookingConfirmationFileName || "Kéo thả hoặc nhấn để tải file PDF"}
+                      {!isCreatePage ? (
+                        <>
+                          <SectionCard
+                            title="Tương tác Hãng tàu"
+                            description="Ghi nhận hãng tàu thực tế, mã booking được cấp và tệp xác nhận để phục vụ xử lý tiếp theo."
+                            className="rounded-[16px] border-0"
+                            headingIcon={
+                              <DetailHeadingIcon>
+                                <MessagesSquare className="h-4 w-4" strokeWidth={2.2} />
+                              </DetailHeadingIcon>
+                            }
+                          >
+                            <div className="grid gap-6 xl:grid-cols-[1fr_1fr_1fr]">
+                              <div className="space-y-2">
+                                <div className="text-base font-medium text-muted-foreground">Hãng tàu (Carrier)</div>
+                                <div className="relative">
+                                  <select
+                                    value={carrierInteractionForm.carrier}
+                                    disabled={isDetailsReadOnly}
+                                    onChange={(event) =>
+                                      setCarrierInteractionForm((current) => ({
+                                        ...current,
+                                        carrier: event.target.value
+                                      }))
+                                    }
+                                    className="min-h-[46px] w-full appearance-none rounded-2xl border border-input bg-card px-4 pr-10 text-base text-foreground outline-none transition disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                  >
+                                    {[
+                                      "Maersk (Maersk Line)",
+                                      "MSC (Mediterranean Shipping Company)",
+                                      "CNC (Cheng Lie Navigation)",
+                                      "ONE (Ocean Network Express)",
+                                      "Evergreen (Evergreen Line)"
+                                    ].map((option) => (
+                                      <option key={option} value={option}>
+                                        {option}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown
+                                    className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                                    strokeWidth={1.8}
+                                  />
+                                </div>
                               </div>
-                            </button>
-                          </div>
-                        </div>
-                      </SectionCard>
 
-                      <SectionCard
-                        title="Các bên liên quan & Ghi chú"
-                        className="rounded-[16px] border-0"
-                        headingIcon={
-                          <DetailHeadingIcon>
-                            <Users className="h-4 w-4" strokeWidth={2.2} />
-                          </DetailHeadingIcon>
-                        }
-                      >
-                        <div className="grid gap-6 xl:grid-cols-3">
-                          <div className="space-y-3">
-                            <div className="text-base font-medium text-muted-foreground">Shipper (Người gửi hàng)</div>
-                            <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
-                              <div className="font-medium text-foreground">PHUONG NAM IMPORT EXPORT CO., LTD</div>
-                              <div className="mt-2 text-muted-foreground">123 Nguyen Hue, District 1, Ho Chi Minh City</div>
-                              <div className="mt-1 text-muted-foreground">Tax ID: 0301234567</div>
+                              <div className="space-y-2">
+                                <div className="text-base font-medium text-muted-foreground">Mã Booking hãng tàu (Carrier Booking No)</div>
+                                <input
+                                  value={carrierInteractionForm.carrierBookingNo}
+                                  placeholder="Nhập mã booking từ hãng tàu..."
+                                  disabled={isDetailsReadOnly}
+                                  onChange={(event) =>
+                                    setCarrierInteractionForm((current) => ({
+                                      ...current,
+                                      carrierBookingNo: event.target.value
+                                    }))
+                                  }
+                                  className="min-h-[46px] w-full rounded-2xl border border-input bg-card px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                />
+                              </div>
+
+                              <div className="space-y-2">
+                                <div className="text-base font-medium text-muted-foreground">Tệp đính kèm (Booking Confirmation)</div>
+                                <input
+                                  ref={bookingConfirmationInputRef}
+                                  type="file"
+                                  accept="application/pdf,.pdf"
+                                  className="hidden"
+                                  onChange={(event) => {
+                                    const file = event.target.files?.[0];
+                                    if (!file) {
+                                      return;
+                                    }
+                                    setCarrierInteractionForm((current) => ({
+                                      ...current,
+                                      bookingConfirmationFileName: file.name
+                                    }));
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isDetailsReadOnly}
+                                  onClick={() => bookingConfirmationInputRef.current?.click()}
+                                  onDragOver={(event) => event.preventDefault()}
+                                  onDrop={(event) => {
+                                    event.preventDefault();
+                                    const file = event.dataTransfer.files?.[0];
+                                    if (!file) {
+                                      return;
+                                    }
+                                    setCarrierInteractionForm((current) => ({
+                                      ...current,
+                                      bookingConfirmationFileName: file.name
+                                    }));
+                                  }}
+                                  className="flex min-h-[104px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-[#D9D9E1] bg-card px-6 text-center text-base text-muted-foreground transition disabled:cursor-not-allowed disabled:bg-background disabled:opacity-70 hover:border-border hover:bg-[#FCFCFC]"
+                                >
+                                  <Upload className="h-6 w-6 text-muted-foreground" strokeWidth={1.8} />
+                                  <div className="mt-3">
+                                    {carrierInteractionForm.bookingConfirmationFileName || "Kéo thả hoặc nhấn để tải file PDF"}
+                                  </div>
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          </SectionCard>
 
-                          <div className="space-y-3">
-                            <div className="text-base font-medium text-muted-foreground">Consignee (Người nhận hàng)</div>
-                            <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
-                              <div className="font-medium text-foreground">YAMATO TRADING CO., LTD</div>
-                              <div className="mt-2 text-muted-foreground">4-5-10 Nanko-Kita, Suminoe-ku, Osaka 559-0034</div>
-                              <div className="mt-1 text-muted-foreground">Tax ID: JP7890123456</div>
+                          <SectionCard
+                            title="Các bên liên quan & Ghi chú"
+                            description="Tổng hợp thông tin các bên tham gia lô hàng và ghi chú nội bộ phục vụ quá trình xử lý booking."
+                            className="rounded-[16px] border-0"
+                            headingIcon={
+                              <DetailHeadingIcon>
+                                <Users className="h-4 w-4" strokeWidth={2.2} />
+                              </DetailHeadingIcon>
+                            }
+                          >
+                            <div className="grid gap-6 xl:grid-cols-3">
+                              <div className="space-y-3">
+                                <div className="text-base font-medium text-muted-foreground">Shipper (Người gửi hàng)</div>
+                                <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
+                                  <div className="font-medium text-foreground">PHUONG NAM IMPORT EXPORT CO., LTD</div>
+                                  <div className="mt-2 text-muted-foreground">123 Nguyen Hue, District 1, Ho Chi Minh City</div>
+                                  <div className="mt-1 text-muted-foreground">Tax ID: 0301234567</div>
+                                </div>
+                              </div>
+
+                              <div className="space-y-3">
+                                <div className="text-base font-medium text-muted-foreground">Consignee (Người nhận hàng)</div>
+                                <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
+                                  <div className="font-medium text-foreground">YAMATO TRADING CO., LTD</div>
+                                  <div className="mt-2 text-muted-foreground">4-5-10 Nanko-Kita, Suminoe-ku, Osaka 559-0034</div>
+                                  <div className="mt-1 text-muted-foreground">Tax ID: JP7890123456</div>
+                                </div>
+                              </div>
+
+                              <div className="space-y-3">
+                                <div className="text-base font-medium text-muted-foreground">Notify Party</div>
+                                <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
+                                  <div className="font-medium text-foreground">SAME AS CONSIGNEE</div>
+                                  <div className="mt-2 text-muted-foreground">4-5-10 Nanko-Kita, Suminoe-ku, Osaka 559-0034</div>
+                                </div>
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="space-y-3">
-                            <div className="text-base font-medium text-muted-foreground">Notify Party</div>
-                            <div className="rounded-2xl border-[0.5px] border-input bg-card px-4 py-4 text-base">
-                              <div className="font-medium text-foreground">SAME AS CONSIGNEE</div>
-                              <div className="mt-2 text-muted-foreground">4-5-10 Nanko-Kita, Suminoe-ku, Osaka 559-0034</div>
+                            <div className="mt-6 border-t border-[#E7E6E9] pt-5">
+                              <div className="space-y-3">
+                                <div className="text-base font-medium text-muted-foreground">Ghi chú nội bộ (Internal Notes)</div>
+                                <textarea
+                                  value={internalNotes}
+                                  placeholder="CS ghi chú về việc xử lý vỏ container hoặc điều xe cho bộ phận Điều vận"
+                                  disabled={isDetailsReadOnly}
+                                  onChange={(event) => setInternalNotes(event.target.value)}
+                                  className="min-h-[76px] w-full rounded-2xl border border-input bg-card px-4 py-3 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
+                                />
+                              </div>
                             </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 border-t border-[#E7E6E9] pt-5">
-                          <div className="space-y-3">
-                            <div className="text-base font-medium text-muted-foreground">Ghi chú nội bộ (Internal Notes)</div>
-                            <textarea
-                              value={internalNotes}
-                              placeholder="CS ghi chú về việc xử lý vỏ container hoặc điều xe cho bộ phận Điều vận"
-                              disabled={isDetailsReadOnly}
-                              onChange={(event) => setInternalNotes(event.target.value)}
-                              className="min-h-[76px] w-full rounded-2xl border border-input bg-card px-4 py-3 text-base text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-background disabled:text-foreground/80 focus:border-[var(--sidebar-accent-foreground)] focus:shadow-[0_0_0_3px_rgba(36,86,152,0.12)]"
-                            />
-                          </div>
-                        </div>
-                      </SectionCard>
+                          </SectionCard>
+                        </>
+                      ) : null}
 
                   </div>
                 </div>
